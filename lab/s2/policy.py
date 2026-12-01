@@ -49,16 +49,43 @@ def policy_cpu(obs: Obs, mem: dict) -> int:
     return desired
 
 
-def policy_queue(obs: Obs, mem: dict) -> int:
-    """TODO (section 2, stage 6): scale on the work that is waiting, not on CPU.
+HEADROOM = 1.5          # provision 50 % above the estimated arrival rate
+BACKLOG_HORIZON = 0.3   # clear the current backlog within 0.3 x cold start
+DOWN_WINDOW = 0.5       # keep the highest recent recommendation for 0.5 x cold start
 
-    Things a good answer thinks about (no formula given on purpose):
-      * how much work one worker clears per decision interval
-      * workers that are still starting will help soon, but not now
-      * a burst that lasts less than one cold start
-      * scaling down too eagerly, then paying the cold start again
+
+def policy_queue(obs: Obs, mem: dict) -> int:
+    """Scale on the work that is waiting, not on CPU.
+
+    * arrival rate  lambda ~= tasks served now + growth of the queue per second
+      (smoothed, and we take the max of raw/smoothed so a burst is not averaged away)
+    * steady workers  = lambda * HEADROOM / capacity
+    * backlog workers = waiting / (capacity * horizon): drain the queue within a time that
+      scales with cold start (a slow-starting fleet must react harder, earlier)
+    * the controller compares the target with ready + starting, so workers still in cold
+      start are counted once - not ignored, not double counted
+    * scale-down only to the max recommendation of the last DOWN_WINDOW * cold_s seconds,
+      so a short dip does not make us pay the cold start again
     """
-    raise NotImplementedError("TODO: section 2, stage 6")
+    prev = mem.get("prev_waiting", obs.waiting)
+    mem["prev_waiting"] = obs.waiting
+    lam = max(0.0, obs.running + (obs.waiting - prev) / DECIDE_EVERY)
+    lam_smooth = 0.5 * mem.get("lam", lam) + 0.5 * lam
+    mem["lam"] = lam_smooth
+    lam_est = max(lam, lam_smooth)
+
+    horizon = max(DECIDE_EVERY, BACKLOG_HORIZON * obs.cold_s)
+    need = lam_est * HEADROOM / obs.capacity + obs.waiting / (obs.capacity * horizon)
+    desired = math.ceil(need)
+
+    window = DOWN_WINDOW * obs.cold_s
+    hist = mem.setdefault("recs", [])
+    hist.append((obs.t, desired))
+    mem["recs"] = hist = [(t, d) for t, d in hist if obs.t - t <= window]
+    current = obs.ready + obs.starting
+    if desired < current:
+        desired = min(current, max(d for _, d in hist))
+    return desired
 
 
 POLICIES = {"cpu": policy_cpu, "queue": policy_queue}
