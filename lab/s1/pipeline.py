@@ -84,10 +84,10 @@ def train_one_epoch(model, opt, loader, device) -> list[float]:
         opt.zero_grad()
         loss.backward()
         opt.step()
-        losses.append(loss.item())
+        losses.append(loss.detach())          # stays on the GPU: no CPU<->GPU sync per step
         if step % 100 == 0:
-            print(f"  step {step:4d}  loss {np.mean(losses[-100:]):.3f}")
-    return losses
+            print(f"  step {step:4d}  loss {torch.stack(losses[-100:]).mean().item():.3f}")
+    return torch.stack(losses).float().cpu().tolist()   # one sync at the end
 
 
 def prepare_for_inference(model, device):
