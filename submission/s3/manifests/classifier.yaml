@@ -1,0 +1,74 @@
+# GPU tier: ResNet-18 parcel classifier (model from Section 1), one dedicated T4 per pod.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: parcel-classifier
+  namespace: logix-serving
+  labels: {app: parcel-classifier, tier: gpu}
+spec:
+  replicas: 2                      # floor; KEDA (classifier-autoscale.yaml) owns the count above it
+  selector:
+    matchLabels: {app: parcel-classifier}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}   # never drop below capacity during a rollout
+  template:
+    metadata:
+      labels: {app: parcel-classifier, tier: gpu, kueue.x-k8s.io/queue-name: serving}
+    spec:
+      nodeSelector:
+        cloud.google.com/gke-accelerator: nvidia-tesla-t4
+      tolerations:
+        - {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: classifier
+          image: registry.example.com/logix/parcel-classifier:1.4.0
+          args: ["--batch-max=64", "--batch-window-ms=20", "--precision=fp16", "--channels-last"]
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: metrics, containerPort: 9090}
+          env:
+            - {name: MODEL_PATH, value: /models/resnet18_parcel.pt}
+          resources:
+            requests: {cpu: "2", memory: 4Gi, nvidia.com/gpu: 1}
+            limits: {cpu: "4", memory: 6Gi, nvidia.com/gpu: 1}
+          # /ready returns 200 only after the weights are loaded AND one warm-up batch ran on the GPU,
+          # so a pod in cold start (T_cold) is Running but receives no traffic.
+          startupProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 5
+            failureThreshold: 24          # up to 120 s for image pull + load + warm-up
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+            failureThreshold: 3
+          volumeMounts:
+            - {name: models, mountPath: /models, readOnly: true}
+      volumes:
+        - name: models
+          persistentVolumeClaim: {claimName: parcel-models}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: parcel-classifier
+  namespace: logix-serving
+spec:
+  selector: {app: parcel-classifier}
+  ports:
+    - {name: http, port: 80, targetPort: http}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: parcel-classifier
+  namespace: logix-serving
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels: {app: parcel-classifier}

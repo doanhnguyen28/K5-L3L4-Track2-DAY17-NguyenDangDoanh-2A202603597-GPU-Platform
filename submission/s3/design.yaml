@@ -1,0 +1,88 @@
+app:
+  name: LogiX-VN parcel classifier for 100 sorting hubs
+  one_line: Camera at each sorting line sends a parcel crop; ResNet-18 (S1) returns the class that drives the diverter,
+    for 800 lines instead of today's single test line.
+load:
+  peak_rps: 2000.0
+  peak_to_avg: 2.5
+  slo_p95_ms: 200
+  assumption_why: '100 hubs x 8 lines x 2.5 parcels/s at shift start (conveyor speed caps the rate per line); SLO
+    from the diverter distance: label must arrive before the parcel reaches the gate.'
+tiers:
+- name: preprocess
+  kind: Deployment
+  bound: cpu
+  load_share: 1.0
+  per_replica_rps: 150
+  target_util: 0.6
+  replicas_peak: 23
+  replicas_min: 4
+  latency_s: 0.02
+  in_flight: 40.0
+  cold_start_s: 5
+  scale_signal: cpu
+  gpu:
+    type: none
+    per_replica: 0
+    sharing: none
+- name: classifier
+  kind: Deployment
+  bound: gpu
+  load_share: 1.0
+  per_replica_rps: 4085.2
+  target_util: 0.6
+  replicas_peak: 1
+  replicas_min: 1
+  latency_s: 0.08
+  in_flight: 160.0
+  cold_start_s: 30.2
+  scale_signal: queue_depth
+  gpu:
+    type: nvidia-t4
+    per_replica: 1
+    sharing: dedicated
+- name: result-writer
+  kind: Deployment
+  bound: io
+  load_share: 1.0
+  per_replica_rps: 1066.7
+  target_util: 0.7
+  replicas_peak: 3
+  replicas_min: 2
+  latency_s: 0.06
+  in_flight: 120.0
+  cold_start_s: 3
+  scale_signal: concurrency
+  gpu:
+    type: none
+    per_replica: 0
+    sharing: none
+evidence:
+  from_s1:
+    X_gpu_img_s: 26966.665789779814
+    T_cold_s: 0.21074658899988208
+  from_s2:
+    queue_policy_p95_wait_s: 0
+    cpu_policy_p95_wait_s: 221
+cost:
+  gpu_hour_usd: 0.35
+  gpu_hours_per_day_min: 48
+  gpu_hours_per_day_peak: 48
+  usd_per_1k_requests: 0.00053
+failure_modes:
+- what: 'Glare / dirty lens at one hub: images still arrive, predictions silently wrong'
+  detect: per-hub mean max-softmax confidence drops > 15 % vs its 7-day baseline; share of 'low confidence' parcels
+    per line
+  respond: route that line's parcels to the manual lane, page hub ops to clean the camera; other hubs unaffected
+- what: Shift-start burst arrives faster than the 23-pod CPU preprocess tier can scale
+  detect: queue age p95 > 0.5 s and preprocess pods starting > 0 while the queue grows
+  respond: KEDA cron pre-scales preprocess to replicas_peak 10 min before each shift; queue keeps parcels (no drop),
+    diverter holds belt if label is late
+- what: New model version drifts numerically (fp16 / channels_last) or by data
+  detect: canary agreement vs fp32 reference < 98 % (same guard as S1 bench) on a shadow sample; manual-audit disagreement
+    rate
+  respond: automatic rollback of the canary Deployment; keep previous image pinned
+- what: Spot/preemptible GPU node reclaimed during peak
+  detect: ready classifier replicas < desired, node NotReady events
+  respond: PodDisruptionBudget minAvailable 2, one on-demand replica floor, KEDA re-adds pods; queue absorbs the
+    T_cold gap

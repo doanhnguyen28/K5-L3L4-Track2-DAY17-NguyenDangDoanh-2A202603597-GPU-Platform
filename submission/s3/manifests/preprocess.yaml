@@ -1,0 +1,28 @@
+# CPU tier: JPEG decode + crop to uint8 32x32 (resize/normalise happen on the GPU tier).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: parcel-preprocess
+  namespace: logix-serving
+  labels: {app: parcel-preprocess, tier: cpu}
+spec:
+  replicas: 4
+  selector:
+    matchLabels: {app: parcel-preprocess}
+  template:
+    metadata:
+      labels: {app: parcel-preprocess, tier: cpu}
+    spec:
+      containers:
+        - name: preprocess
+          image: registry.example.com/logix/parcel-preprocess:1.4.0
+          args: ["--workers=2"]      # processes, not threads, for any pure-Python step (S2 W1)
+          ports:
+            - {name: http, containerPort: 8080}
+          resources:
+            requests: {cpu: "2", memory: 1Gi}
+            limits: {cpu: "2", memory: 2Gi}
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 5
+# Autoscaling for this tier: ScaledObject parcel-preprocess in classifier-autoscale.yaml (CPU + cron).

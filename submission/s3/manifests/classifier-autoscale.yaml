@@ -1,0 +1,56 @@
+# Scale the GPU tier on queued work, not CPU (Section 2: CPU stays low while the queue grows).
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: parcel-classifier
+  namespace: logix-serving
+spec:
+  scaleTargetRef: {name: parcel-classifier}
+  minReplicaCount: 2
+  maxReplicaCount: 12              # formula needs 1 T4 at today's peak; 2 = availability floor
+  pollingInterval: 5               # same decision interval as the Section 2 simulator
+  cooldownPeriod: 120
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0
+          policies: [{type: Pods, value: 4, periodSeconds: 15}]
+        scaleDown:                 # slow down-scale: a pod costs a cold start to bring back
+          stabilizationWindowSeconds: 300
+          policies: [{type: Pods, value: 1, periodSeconds: 60}]
+  triggers:
+    - type: redis-streams
+      metadata:
+        address: redis.logix-serving.svc:6379
+        stream: parcel-images
+        consumerGroup: classifier
+        pendingEntriesCount: "600"   # target backlog per replica (~1 s of one replica's throughput)
+---
+# CPU preprocess tier is the real bottleneck (23 pods at peak): CPU signal + pre-scale before each shift.
+# KEDA owns this tier's HPA, so preprocess.yaml has no HorizontalPodAutoscaler of its own.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: parcel-preprocess
+  namespace: logix-serving
+spec:
+  scaleTargetRef: {name: parcel-preprocess}
+  minReplicaCount: 4
+  maxReplicaCount: 40
+  triggers:
+    - type: cpu
+      metricType: Utilization
+      metadata: {value: "60"}
+    - type: cron                     # shift start: a burst faster than pods + nodes can come up
+      metadata:
+        timezone: Asia/Ho_Chi_Minh
+        start: 50 5 * * *
+        end: 30 8 * * *
+        desiredReplicas: "23"
+    - type: cron
+      metadata:
+        timezone: Asia/Ho_Chi_Minh
+        start: 50 13 * * *
+        end: 30 16 * * *
+        desiredReplicas: "23"

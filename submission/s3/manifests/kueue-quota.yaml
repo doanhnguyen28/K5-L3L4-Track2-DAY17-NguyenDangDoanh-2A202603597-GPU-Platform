@@ -1,0 +1,51 @@
+# GPU quota shared by serving (guaranteed) and data-science batch jobs (borrow only spare T4s).
+apiVersion: kueue.x-k8s.io/v1beta1
+kind: ResourceFlavor
+metadata:
+  name: t4
+spec:
+  nodeLabels:
+    cloud.google.com/gke-accelerator: nvidia-tesla-t4
+---
+apiVersion: kueue.x-k8s.io/v1beta1
+kind: ClusterQueue
+metadata:
+  name: logix-serving
+spec:
+  cohort: logix-gpu
+  namespaceSelector: {}
+  preemption:
+    reclaimWithinCohort: Any        # serving takes its GPUs back from borrowed batch jobs
+    withinClusterQueue: LowerPriority
+  resourceGroups:
+    - coveredResources: ["cpu", "memory", "nvidia.com/gpu"]
+      flavors:
+        - name: t4
+          resources:
+            - {name: cpu, nominalQuota: 48}
+            - {name: memory, nominalQuota: 96Gi}
+            - {name: nvidia.com/gpu, nominalQuota: 12}
+---
+apiVersion: kueue.x-k8s.io/v1beta1
+kind: ClusterQueue
+metadata:
+  name: logix-datasci
+spec:
+  cohort: logix-gpu
+  namespaceSelector: {}
+  resourceGroups:
+    - coveredResources: ["cpu", "memory", "nvidia.com/gpu"]
+      flavors:
+        - name: t4
+          resources:
+            - {name: cpu, nominalQuota: 8}
+            - {name: memory, nominalQuota: 32Gi}
+            - {name: nvidia.com/gpu, nominalQuota: 2, borrowingLimit: 8}
+---
+apiVersion: kueue.x-k8s.io/v1beta1
+kind: LocalQueue
+metadata:
+  name: serving
+  namespace: logix-serving
+spec:
+  clusterQueue: logix-serving
