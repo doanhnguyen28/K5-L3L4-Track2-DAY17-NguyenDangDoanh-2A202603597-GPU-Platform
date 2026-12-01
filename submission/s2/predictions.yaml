@@ -1,0 +1,9 @@
+# Section 2 · write this BEFORE `python run.py s2 matrix`. The run records when this file was saved.
+# check local suggests a worker count. Choose n_workers below before you predict.
+# matrix uses this count; an explicit --n must match it. Do not edit after measuring.
+# A number and one sentence of why. Wrong predictions cost nothing; missing reasoning does.
+# Machine: Windows laptop, 12 logical CPUs, Python 3.13 (GIL build). check local suggested 8.
+n_workers: 8
+w1_route_cost:   {threads: 0.9, processes: 3.5, async: 1.0, why: "Pure-Python loop holds the GIL, so threads run one at a time (plus switching overhead) and async has nothing to overlap; processes each own a GIL, but 16 tasks of ~0.15 s only fill 2 rounds of 8 and Windows spawn + re-import costs ~0.5-1 s, so far below 8x."}
+w2_checksum:     {threads: 5.0, processes: 4.5, async: 1.0, why: "hashlib releases the GIL while hashing large buffers, so threads scale until memory bandwidth / hyper-threads limit them; processes scale similarly but pay spawn cost; async runs the C call inside one event loop thread, so no overlap."}
+w3_remote_call:  {threads: 7.5, processes: 4.5, async: 7.8, why: "96 calls of 60 ms are almost pure waiting: 8 threads or 8 in-flight coroutines overlap 8 waits (~12 rounds instead of 96); async is lightest per request; processes also overlap but spawn cost is large compared with the ~0.7 s total."}
