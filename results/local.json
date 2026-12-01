@@ -1,0 +1,19 @@
+{
+  "python": "3.13.17",
+  "os": "Windows 11",
+  "machine": "AMD64",
+  "cpu_count": 12,
+  "node_hash": "1d42ff565889",
+  "time": 1796117277.2600574,
+  "nvidia_smi": {
+    "name": "NVIDIA GeForce RTX 3050 Ti Laptop GPU",
+    "driver": "610.91",
+    "memory": "4096 MiB",
+    "uuid_hash": "1db24c9a40bc"
+  },
+  "torch": null,
+  "spawn_ok": true,
+  "io_ok": true,
+  "py_ok": true,
+  "suggested_n_workers": 8
+}
