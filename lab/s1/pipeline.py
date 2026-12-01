@@ -66,14 +66,22 @@ def make_optimizer(model):
     return torch.optim.SGD(model.parameters(), lr=0.05, momentum=0.9, weight_decay=5e-4)
 
 
+def _batched_loader(split: str, batch: int, shuffle: bool):
+    """Fetch a whole batch with ONE tensor index (ds.x[list_of_ids]) instead of `batch`
+    __getitem__ calls + collate; pinned host memory makes the H2D copy async."""
+    ds = ParcelImages(split)
+    order = torch.utils.data.RandomSampler(ds) if shuffle else torch.utils.data.SequentialSampler(ds)
+    sampler = torch.utils.data.BatchSampler(order, batch_size=batch, drop_last=False)
+    return torch.utils.data.DataLoader(ds, sampler=sampler, batch_size=None,
+                                       num_workers=NUM_WORKERS, pin_memory=torch.cuda.is_available())
+
+
 def train_loader():
-    return torch.utils.data.DataLoader(ParcelImages("train"), batch_size=BATCH_SIZE,
-                                       shuffle=True, num_workers=NUM_WORKERS)
+    return _batched_loader("train", BATCH_SIZE, shuffle=True)
 
 
 def infer_loader():
-    return torch.utils.data.DataLoader(ParcelImages("test"), batch_size=INFER_BATCH,
-                                       shuffle=False, num_workers=NUM_WORKERS)
+    return _batched_loader("test", INFER_BATCH, shuffle=False)
 
 
 def train_one_epoch(model, opt, loader, device) -> list[float]:
@@ -82,7 +90,7 @@ def train_one_epoch(model, opt, loader, device) -> list[float]:
     use_amp = device.type == "cuda"          # fp16 tensor cores on T4; bf16 is not fast there
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
     for step, (x, y) in enumerate(loader):
-        x, y = x.to(device), y.to(device)
+        x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
         with torch.autocast(device.type, dtype=torch.float16, enabled=use_amp):
             loss = F.cross_entropy(model(gpu_preprocess(x)), y)
         opt.zero_grad(set_to_none=True)
