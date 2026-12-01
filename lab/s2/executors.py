@@ -25,14 +25,28 @@ def run_threads(fn, tasks, n):
         return list(ex.map(lambda t: fn(*t), tasks))
 
 
+def _apply(fn, task):
+    # Module-level so it can be pickled by reference; a lambda cannot be pickled,
+    # which is what broke run_processes under the `spawn` start method.
+    return fn(*task)
+
+
 def run_processes(fn, tasks, n):
+    chunk = max(1, len(tasks) // (4 * n))   # fewer IPC round trips, still balanced
     with ProcessPoolExecutor(max_workers=n) as ex:
-        return list(ex.map(lambda t: fn(*t), tasks))
+        return list(ex.map(_apply, [fn] * len(tasks), tasks, chunksize=chunk))
 
 
 async def run_async(afn, tasks, n):
     """Run `afn(*task)` coroutines with at most n in flight. Return results in task order."""
-    raise NotImplementedError("TODO: section 2, stage 4")
+    sem = asyncio.Semaphore(n)
+
+    async def one(t):
+        async with sem:
+            return await afn(*t)
+
+    # gather returns results in the order the awaitables were given = task order
+    return await asyncio.gather(*(one(t) for t in tasks))
 
 
 RUNNERS = {"sequential": run_sequential, "threads": run_threads, "processes": run_processes}
