@@ -54,11 +54,12 @@ def gpu_preprocess(x: torch.Tensor) -> torch.Tensor:
     x = F.interpolate(x, size=(IMAGE_SIZE, IMAGE_SIZE), mode="bilinear", align_corners=False)
     mean = x.new_tensor(MEAN).view(1, 3, 1, 1)
     std = x.new_tensor(STD).view(1, 3, 1, 1)
-    return (x - mean) / std
+    return ((x - mean) / std).contiguous(memory_format=torch.channels_last)
 
 
 def build_model() -> torch.nn.Module:
-    return torchvision.models.resnet18(num_classes=10)
+    # NHWC layout lets cuDNN pick tensor-core conv kernels (only pays off with fp16)
+    return torchvision.models.resnet18(num_classes=10).to(memory_format=torch.channels_last)
 
 
 def make_optimizer(model):
@@ -95,7 +96,7 @@ def train_one_epoch(model, opt, loader, device) -> list[float]:
 
 
 def prepare_for_inference(model, device):
-    return model.to(device).eval()
+    return model.to(device, memory_format=torch.channels_last).eval()
 
 
 @torch.no_grad()
